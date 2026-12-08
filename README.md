@@ -46,6 +46,9 @@ client = Client()
 # Upload files
 client.upload(files=["rheed_video.mp4"])
 
+# Or state the data type instead of letting Atomscale classify the files
+client.upload(files=["wafer.png"], data_type="optical")
+
 # Search the catalogue
 results = client.search(keywords=["GaN"], status="success")
 

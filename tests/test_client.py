@@ -346,6 +346,112 @@ def test_upload_rejects_missing_file(tmp_path):
         client.upload(files=[str(missing_file)])
 
 
+def _capture_presign_requests(client: Client, monkeypatch) -> list[dict]:
+    """Stub the upload transport and record each presign request's params and body."""
+    presigns: list[dict] = []
+
+    def fake_post_or_put(sub_url, params=None, body=None, **_kwargs):
+        if sub_url == "data_entries/raw_data/staged/upload_urls/":
+            presigns.append({"params": params, "body": body})
+            return [
+                {
+                    "part": 1,
+                    "url": "http://s3.example.com/chunk1",
+                    "data_id": f"data-{len(presigns)}",
+                    "new_filename": "renamed.bin",
+                }
+            ]
+        return {"ETag": "etag-123"}
+
+    monkeypatch.setattr(client, "_post_or_put", fake_post_or_put)
+    monkeypatch.setattr(
+        client,
+        "_multi_thread",
+        lambda func, kwargs_list, *a, **k: [func(**kw) for kw in kwargs_list],
+    )
+    return presigns
+
+
+def test_upload_without_data_type_leaves_classification_to_atomcloud(
+    tmp_path, monkeypatch
+):
+    test_file = tmp_path / "frame.png"
+    test_file.write_bytes(b"png bytes")
+    client = Client(api_key="key_test", endpoint="http://example.com/")
+    presigns = _capture_presign_requests(client, monkeypatch)
+
+    assert client.upload(files=[str(test_file)]) == ["data-1"]
+
+    assert presigns == [
+        {
+            "params": {
+                "original_filename": "frame.png",
+                "num_parts": 1,
+                "staging_type": "core",
+            },
+            "body": None,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data_type", "data_stream"),
+    [
+        ("optical", "optical"),
+        ("rheed", "rheed"),
+        ("tool_state", "tool_state"),
+        ("metrology", "tool_state"),
+        ("pl", "photoluminescence"),
+        ("unknown", "unknown"),
+    ],
+)
+def test_upload_declares_data_type_as_data_stream(
+    tmp_path, monkeypatch, data_type, data_stream
+):
+    files = [tmp_path / "a.png", tmp_path / "b.png"]
+    for f in files:
+        f.write_bytes(b"png bytes")
+    client = Client(api_key="key_test", endpoint="http://example.com/")
+    presigns = _capture_presign_requests(client, monkeypatch)
+
+    client.upload(files=[str(f) for f in files], data_type=data_type)
+
+    assert [p["body"] for p in presigns] == [{"data_stream": data_stream}] * 2
+
+
+def test_upload_sends_data_type_alongside_physical_sample(tmp_path, monkeypatch):
+    test_file = tmp_path / "frame.png"
+    test_file.write_bytes(b"png bytes")
+    client = Client(api_key="key_test", endpoint="http://example.com/")
+    presigns = _capture_presign_requests(client, monkeypatch)
+    monkeypatch.setattr(
+        client, "_resolve_physical_sample", lambda _: ("ps-1", "Sample A")
+    )
+
+    client.upload(files=[str(test_file)], physical_sample="Sample A", data_type="xps")
+
+    assert presigns[0]["body"] == {
+        "physical_sample_id": "ps-1",
+        "physical_sample_name": "Sample A",
+        "data_stream": "xps",
+    }
+
+
+@pytest.mark.parametrize("data_type", ["Optical", "rheed_image", "rheed_rotating", ""])
+def test_upload_rejects_unknown_data_type_before_uploading(
+    tmp_path, monkeypatch, data_type
+):
+    test_file = tmp_path / "frame.png"
+    test_file.write_bytes(b"png bytes")
+    client = Client(api_key="key_test", endpoint="http://example.com/")
+    presigns = _capture_presign_requests(client, monkeypatch)
+
+    with pytest.raises(ClientError, match="Unknown upload data_type"):
+        client.upload(files=[str(test_file)], data_type=data_type)  # type: ignore[arg-type]
+
+    assert presigns == []
+
+
 def test_retry_client_call_retries_then_succeeds(monkeypatch):
     sleeps: list[float] = []
     monkeypatch.setattr("atomscale.client.time.sleep", lambda d: sleeps.append(d))

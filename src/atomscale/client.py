@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal
+from typing import Any, BinaryIO, Literal, get_args
 
 import pandas as pd
 from numpy.typing import NDArray
@@ -101,6 +101,49 @@ def _retry_client_call(
 # understands. Callers may still pass either name; both mean "rheed", and
 # whether the stage turned is read from the stored per-view rpm instead.
 _LEGACY_RHEED_TYPES = ("rheed_stationary", "rheed_rotating")
+
+# The data types an upload can declare: AtomCloud's ``DataStream`` values, plus the
+# SDK's own aliases. ``rheed`` covers images and videos alike; AtomCloud tells them
+# apart by file extension. ``unknown`` stores the file without analysing it.
+UploadDataType = Literal[
+    "rheed",
+    "optical",
+    "tool_state",
+    "metrology",
+    "xps",
+    "xrd",
+    "xrr",
+    "sem",
+    "afm",
+    "raman",
+    "photoluminescence",
+    "pl",
+    "ellipsometry",
+    "oes",
+    "sims",
+    "arpes",
+    "uv_vis",
+    "recipe",
+    "unknown",
+]
+
+_UPLOAD_DATA_TYPE_ALIASES = {"metrology": "tool_state", "pl": "photoluminescence"}
+_UPLOAD_DATA_TYPES = frozenset(get_args(UploadDataType))
+
+
+def _upload_data_stream(data_type: str) -> str:
+    """The ``data_stream`` AtomCloud expects for an upload declared as ``data_type``."""
+    if data_type not in _UPLOAD_DATA_TYPES:
+        hint = (
+            " Use 'rheed'; AtomCloud tells RHEED images and videos apart by extension."
+            if data_type == "rheed_image" or data_type in _LEGACY_RHEED_TYPES
+            else ""
+        )
+        raise ClientError(
+            f"Unknown upload data_type {data_type!r}. Expected one of: "
+            f"{', '.join(sorted(_UPLOAD_DATA_TYPES))}.{hint}"
+        )
+    return _UPLOAD_DATA_TYPE_ALIASES.get(data_type, data_type)
 
 
 class Client(BaseClient):
@@ -1853,6 +1896,7 @@ class Client(BaseClient):
         files: list[str | BinaryIO],
         physical_sample: str | None = None,
         project: str | None = None,
+        data_type: UploadDataType | None = None,
     ) -> list[str]:
         """Upload and process files.
 
@@ -1865,11 +1909,27 @@ class Client(BaseClient):
                 provided, ``physical_sample`` is required so the sample can be added to
                 the project's tracking list via
                 ``POST /projects/{id}/configuration/tracking_samples``.
+            data_type (UploadDataType | None): The type of data every file in this call
+                holds, such as ``"optical"``, ``"rheed"``, ``"tool_state"`` or ``"xps"``.
+                AtomCloud then catalogues and analyses the files as that type instead of
+                classifying them itself. Every file of a zip archive takes this type.
+                ``"rheed"`` covers images and videos; AtomCloud tells them apart by
+                extension. ``"unknown"`` stores the files without analysing them.
+                ``"metrology"`` and ``"pl"`` are accepted as aliases of ``"tool_state"``
+                and ``"photoluminescence"``. AtomCloud does not check a single file's
+                extension against the declared type, so a file whose format the type's
+                analysis cannot read is catalogued as that type and its analysis fails.
+                Defaults to None, which lets AtomCloud classify each file.
 
         Returns:
             list[str]: Data IDs assigned to the uploaded files.
+
+        Raises:
+            ClientError: If ``data_type`` is not one of the types above.
         """
         chunk_size = 40 * 1024 * 1024  # 40 MiB
+
+        data_stream = None if data_type is None else _upload_data_stream(data_type)
 
         if project is not None and physical_sample is None:
             raise ClientError(
@@ -1897,6 +1957,9 @@ class Client(BaseClient):
                     "to the project's tracking list."
                 )
             self._add_sample_to_project(project_id, ps_id)
+
+        if data_stream is not None:
+            metadata_body = {**(metadata_body or {}), "data_stream": data_stream}
 
         # Check to make sure list is valid and get pre-signed URL nums
         file_data = []
