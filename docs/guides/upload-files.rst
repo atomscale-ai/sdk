@@ -67,6 +67,37 @@ Link uploads to a sample for easier organization:
        physical_sample="GaN-2025-001",
    )
 
+Declare the Data Type
+---------------------
+
+By default Atomscale works out each file's type from its extension and content.
+Some extensions fit several types (a ``.png`` can be an optical micrograph, an
+SEM image, or a RHEED frame), so state the type when you know it:
+
+.. code-block:: python
+
+   client.upload(
+       files=["wafer_top.png", "wafer_edge.jpg"],
+       data_type="optical",
+   )
+
+Every file in the call, including each file inside an archive, takes the type
+you give. To upload files of different types, make one call per type.
+
+Accepted values: ``rheed``, ``optical``, ``tool_state``, ``xps``, ``xrd``,
+``xrr``, ``sem``, ``afm``, ``raman``, ``photoluminescence``, ``ellipsometry``,
+``oes``, ``sims``, ``arpes``, ``uv_vis``, ``recipe``, and ``unknown`` (store the
+file without analysing it). ``metrology`` and ``pl`` are accepted as aliases of
+``tool_state`` and ``photoluminescence``. ``rheed`` covers both images and
+videos; Atomscale tells them apart by extension. Any other value raises
+``ClientError`` before anything is uploaded.
+
+.. note::
+
+   A declared type replaces Atomscale's own classification. Atomscale does not
+   check the file's extension against it, so declare a type only for files in
+   a format that type supports (see the table above).
+
 Disable Progress Bars
 ---------------------
 
