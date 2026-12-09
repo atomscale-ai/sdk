@@ -223,6 +223,33 @@ existing files on disk. For live instrument data, see <a class="reference intern
 </span></code></pre></div>
 </div>
 </section>
+<section id="declare-the-data-type">
+<h2>Declare the Data Type<a class="headerlink" href="#declare-the-data-type" title="Link to this heading" x-intersect.margin.0%.0%.-70%.0%="activeSection = '#declare-the-data-type'"><span>#</span></a></h2>
+<p>By default Atomscale works out each file’s type from its extension and content.
+Some extensions fit several types (a <code class="docutils literal notranslate"><span class="pre">.png</span></code> can be an optical micrograph, an
+SEM image, or a RHEED frame), so state the type when you know it:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><code><span id="line-1"><span class="n">client</span><span class="o">.</span><span class="n">upload</span><span class="p">(</span>
+</span><span id="line-2">    <span class="n">files</span><span class="o">=</span><span class="p">[</span><span class="s2">"wafer_top.png"</span><span class="p">,</span> <span class="s2">"wafer_edge.jpg"</span><span class="p">],</span>
+</span><span id="line-3">    <span class="n">data_type</span><span class="o">=</span><span class="s2">"optical"</span><span class="p">,</span>
+</span><span id="line-4"><span class="p">)</span>
+</span></code></pre></div>
+</div>
+<p>Every file in the call, including each file inside an archive, takes the type
+you give. To upload files of different types, make one call per type.</p>
+<p>Accepted values: <code class="docutils literal notranslate"><span class="pre">rheed</span></code>, <code class="docutils literal notranslate"><span class="pre">optical</span></code>, <code class="docutils literal notranslate"><span class="pre">tool_state</span></code>, <code class="docutils literal notranslate"><span class="pre">xps</span></code>, <code class="docutils literal notranslate"><span class="pre">xrd</span></code>,
+<code class="docutils literal notranslate"><span class="pre">xrr</span></code>, <code class="docutils literal notranslate"><span class="pre">sem</span></code>, <code class="docutils literal notranslate"><span class="pre">afm</span></code>, <code class="docutils literal notranslate"><span class="pre">raman</span></code>, <code class="docutils literal notranslate"><span class="pre">photoluminescence</span></code>, <code class="docutils literal notranslate"><span class="pre">ellipsometry</span></code>,
+<code class="docutils literal notranslate"><span class="pre">oes</span></code>, <code class="docutils literal notranslate"><span class="pre">sims</span></code>, <code class="docutils literal notranslate"><span class="pre">arpes</span></code>, <code class="docutils literal notranslate"><span class="pre">uv_vis</span></code>, <code class="docutils literal notranslate"><span class="pre">recipe</span></code>, and <code class="docutils literal notranslate"><span class="pre">unknown</span></code> (store the
+file without analysing it). <code class="docutils literal notranslate"><span class="pre">metrology</span></code> and <code class="docutils literal notranslate"><span class="pre">pl</span></code> are accepted as aliases of
+<code class="docutils literal notranslate"><span class="pre">tool_state</span></code> and <code class="docutils literal notranslate"><span class="pre">photoluminescence</span></code>. <code class="docutils literal notranslate"><span class="pre">rheed</span></code> covers both images and
+videos; Atomscale tells them apart by extension. Any other value raises
+<code class="docutils literal notranslate"><span class="pre">ClientError</span></code> before anything is uploaded.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>A declared type replaces Atomscale’s own classification. Atomscale does not
+check the file’s extension against it, so declare a type only for files in
+a format that type supports (see the table above).</p>
+</div>
+</section>
 <section id="disable-progress-bars">
 <h2>Disable Progress Bars<a class="headerlink" href="#disable-progress-bars" title="Link to this heading" x-intersect.margin.0%.0%.-70%.0%="activeSection = '#disable-progress-bars'"><span>#</span></a></h2>
 <p>For scripts or CI environments:</p>
@@ -268,6 +295,7 @@ when analysis completes (<code class="docutils literal notranslate"><span class=
 <li><a :data-current="activeSection === '#supported-formats'" class="reference internal" href="#supported-formats">Supported Formats</a></li>
 <li><a :data-current="activeSection === '#basic-upload'" class="reference internal" href="#basic-upload">Basic Upload</a></li>
 <li><a :data-current="activeSection === '#upload-with-sample-name'" class="reference internal" href="#upload-with-sample-name">Upload with Sample Name</a></li>
+<li><a :data-current="activeSection === '#declare-the-data-type'" class="reference internal" href="#declare-the-data-type">Declare the Data Type</a></li>
 <li><a :data-current="activeSection === '#disable-progress-bars'" class="reference internal" href="#disable-progress-bars">Disable Progress Bars</a></li>
 <li><a :data-current="activeSection === '#what-happens-next'" class="reference internal" href="#what-happens-next">What Happens Next</a></li>
 </ul>
