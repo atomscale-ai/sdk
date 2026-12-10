@@ -97,6 +97,9 @@ addopts = ["-p no:warnings", "--import-mode=importlib"]
 xfail_strict = true
 log_cli_level = "warn"
 testpaths = ["tests"]
+markers = [
+  "live: calls the live AtomCloud API with AS_API_KEY (set by conftest for tests using live_client)",
+]
 
 [tool.coverage.run]
 source = ["src"]

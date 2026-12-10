@@ -245,14 +245,6 @@ def test_get_physical_sample_can_skip_sample_metrics(client, monkeypatch):
 # --------------------------------------------------------------------------
 
 
-@pytest.fixture
-def live_client():
-    try:
-        return Client()
-    except ValueError:
-        pytest.skip("No Atomscale API key available for integration test")
-
-
 def test_get_physical_sample_timeseries_integration(live_client):
     samples = live_client.list_physical_samples()
     if not len(samples):

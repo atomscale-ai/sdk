@@ -41,11 +41,6 @@ PROP_PAYLOAD = {
 }
 
 
-@pytest.fixture
-def client():
-    return Client()
-
-
 def test_property_centric_parse():
     df = ToolStateProvider().to_dataframe(PROP_PAYLOAD)
     assert isinstance(df, DataFrame)

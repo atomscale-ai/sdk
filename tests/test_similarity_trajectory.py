@@ -9,11 +9,6 @@ from .conftest import ResultIDs
 
 
 @pytest.fixture
-def client():
-    return Client()
-
-
-@pytest.fixture
 def provider():
     return SimilarityTrajectoryProvider()
 

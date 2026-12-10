@@ -19,10 +19,21 @@ The server:
   waited in order before each of that route's requests is logged and answered, then none
 """
 import json
+import socketserver
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+
+
+def bind_without_name_lookup(server: HTTPServer) -> None:
+    """HTTPServer.server_bind without its socket.getfqdn(host) call.
+
+    That call is a reverse DNS lookup of the loopback address, which takes about 30 s on
+    GitHub's macOS runners, once per server started. Nothing in the tests reads the name.
+    """
+    socketserver.TCPServer.server_bind(server)
+    server.server_name, server.server_port = server.server_address[:2]
 
 
 class CaptureHandler(BaseHTTPRequestHandler):
@@ -248,4 +259,5 @@ if __name__ == "__main__":
 
     port = int(sys.argv[1])
     response_data = sys.argv[2]
+    HTTPServer.server_bind = bind_without_name_lookup
     run_server(port, response_data)

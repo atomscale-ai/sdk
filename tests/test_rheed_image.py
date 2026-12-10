@@ -25,11 +25,6 @@ from .conftest import ResultIDs
 _RHEED_IMAGE_BUILDER = "atomscale.timeseries.rheed._get_rheed_image_result"
 
 
-@pytest.fixture
-def client():
-    return Client()
-
-
 # Number of rheed_image catalogue entries to sample when looking for one with a
 # populated fingerprint. Some entries legitimately have empty fingerprints, so we
 # search up to this many before giving up.

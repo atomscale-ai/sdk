@@ -8,11 +8,6 @@ from .conftest import ResultIDs
 
 
 @pytest.fixture
-def client():
-    return Client()
-
-
-@pytest.fixture
 def result(client: Client):
     if not ResultIDs.photoluminescence:
         pytest.skip("No photoluminescence data available")

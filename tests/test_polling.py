@@ -30,11 +30,6 @@ from .conftest import ResultIDs
 
 
 @pytest.fixture
-def client():
-    return Client()
-
-
-@pytest.fixture
 def data_id() -> str:
     # Take the first ID from the rotating demo set
     return ResultIDs.rheed_rotating[0]
