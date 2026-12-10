@@ -29,7 +29,36 @@ def pytest_pyfunc_call(pyfuncitem):
     # return None to let pytest handle non-async tests as usual
 
 
+from http.server import HTTPServer
+
 import pytest
+
+from atomscale import Client
+
+from ._mock_http_server import bind_without_name_lookup
+
+# pytest_httpserver serves from an HTTPServer in this process.
+HTTPServer.server_bind = bind_without_name_lookup
+
+
+@pytest.fixture
+def live_client():
+    """A Client on the live AtomCloud API, keyed by AS_API_KEY."""
+    return Client()
+
+
+@pytest.fixture
+def client(live_client):
+    """The live client. Modules that stub the API override this with an offline one."""
+    return live_client
+
+
+def pytest_collection_modifyitems(items):
+    # Live tests check the API, not the platform: CI runs them in one job and the OS x Python
+    # matrix runs the rest, so the matrix needs no API key and makes no API calls.
+    for item in items:
+        if "live_client" in item.fixturenames:
+            item.add_marker(pytest.mark.live)
 
 
 @pytest.fixture(autouse=True)

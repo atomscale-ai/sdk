@@ -15,11 +15,6 @@ from atomscale.results import UnknownResult
 from .conftest import ResultIDs
 
 
-@pytest.fixture
-def client():
-    return Client()
-
-
 def test_no_api_key():
     with pytest.raises(ValueError, match="No valid Atomscale API key supplied"):
         with mock.patch("os.environ.get", return_value=None):

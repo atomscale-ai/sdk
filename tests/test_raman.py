@@ -8,11 +8,6 @@ from .conftest import ResultIDs
 
 
 @pytest.fixture
-def client():
-    return Client()
-
-
-@pytest.fixture
 def result(client: Client):
     if not ResultIDs.raman:
         pytest.skip("No Raman data available")

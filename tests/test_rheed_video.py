@@ -9,11 +9,6 @@ from .conftest import ResultIDs
 
 
 @pytest.fixture
-def client():
-    return Client()
-
-
-@pytest.fixture
 def result(client: Client):
     results = client.get(data_ids=ResultIDs.rheed_rotating)
     return results[0]

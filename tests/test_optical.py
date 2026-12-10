@@ -35,11 +35,6 @@ PROP_PAYLOAD = {
 }
 
 
-@pytest.fixture
-def client():
-    return Client()
-
-
 def test_property_centric_parse():
     df = OpticalProvider().to_dataframe(PROP_PAYLOAD)
     assert isinstance(df, DataFrame)

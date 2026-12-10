@@ -50,9 +50,14 @@ jobs:
       - name: Run pre-commit
         run: pre-commit run --all-files --show-diff-on-failure
 
-  preflight:
-    needs: lint
+  # Tests marked `live` (see tests/conftest.py) check AtomCloud's API, not the platform, so
+  # they run once, here. The matrix runs the rest with no API key, so the API's rate limit
+  # never sees more than this one job.
+  live:
     runs-on: ubuntu-latest
+    env:
+      AS_API_KEY: ${{ secrets.AS_API_KEY }}
+      AS_API_ENDPOINT: "https://api.atomscale.ai"
     steps:
       - uses: actions/checkout@v6
 
@@ -63,25 +68,28 @@ jobs:
           python-version: "3.11"
           activate-environment: true
 
-      - name: Install package
-        run: uv sync --locked
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src/atomscale/streaming
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install dependencies
+        run: uv sync --locked --extra dev
 
       - name: Set SSL_CERT_FILE
         run: echo "SSL_CERT_FILE=$(python -m certifi)" >> $GITHUB_ENV
 
-      # Fail fast (once, before the matrix) with an actionable message when the
-      # key is expired/invalid or scoped to the wrong org, rather than surfacing
-      # as a misleading failure deep inside the live tests.
+      # Fail fast with an actionable message when the key is expired/invalid or scoped
+      # to the wrong org, rather than as a misleading failure deep inside the live tests.
       - name: Verify API key and organization
-        env:
-          AS_API_KEY: ${{ secrets.AS_API_KEY }}
-          AS_API_ENDPOINT: "https://api.atomscale.ai"
         run: python scripts/ci_auth_preflight.py
 
+      - name: Test with pytest
+        run: pytest -m live -x --durations=20
+
   test:
-    needs: preflight
     strategy:
-      max-parallel: 3
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13"]
@@ -98,25 +106,22 @@ jobs:
           python-version: ${{ matrix.python-version }}
           activate-environment: true
 
+      # Only main saves, so PR caches don't evict main's; PRs restore main's.
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src/atomscale/streaming
+          key: py${{ matrix.python-version }}  # PyO3 builds against the Python version
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Install dependencies
         run: uv sync --locked --extra dev
 
-      - name: Set SSL_CERT_FILE (Linux/MacOS)
-        if: matrix.os == 'ubuntu-latest' || matrix.os == 'macos-latest'
-        run: echo "SSL_CERT_FILE=$(python -m certifi)" >> $GITHUB_ENV
-
-      - name: Set SSL_CERT_FILE (Windows)
-        if: matrix.os == 'windows-latest'
-        run: echo "SSL_CERT_FILE=$(python -m certifi)" | Out-File -FilePath $Env:GITHUB_ENV -Encoding utf8 -Append
-
       - name: Test with pytest
-        env:
-          AS_API_KEY: ${{ secrets.AS_API_KEY }}
-          AS_API_ENDPOINT: "https://api.atomscale.ai"
-        run: pytest -x
+        run: pytest -m "not live" -x --durations=20
 
   auto-gen-release:
-    needs: test
+    needs: [lint, live, test]
     runs-on: ubuntu-latest
     env:
       GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}

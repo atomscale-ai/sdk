@@ -1,9 +1,6 @@
-import os
-
 import pytest
 from pandas import DataFrame
 
-from atomscale import Client
 from atomscale.similarity.embedding_provider import RHEEDEmbeddingProvider
 
 from .conftest import ResultIDs
@@ -40,19 +37,13 @@ def test_neighbors_to_dataframe_empty():
     assert df.empty
 
 
-# --------------------------- live-API tests (gated on creds) ---------------------------
+# ----------------------------------- live-API tests -----------------------------------
 
 
-def _skip_without_api():
-    if not os.getenv("AS_API_KEY") and not os.getenv("ATOMSCALE_API_KEY"):
-        pytest.skip("No API key configured for live embedding tests")
+def test_query_rheed_embeddings_live(live_client):
     if not ResultIDs.similarity_source_id or not ResultIDs.similarity_workflow:
         pytest.skip("No similarity source configured")
-
-
-def test_query_rheed_embeddings_live():
-    _skip_without_api()
-    df = Client().query_rheed_embeddings(
+    df = live_client.query_rheed_embeddings(
         ResultIDs.similarity_source_id,
         workflow=ResultIDs.similarity_workflow,
         window_span=60.0,
