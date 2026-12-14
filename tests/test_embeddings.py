@@ -270,3 +270,100 @@ def test_from_api_ragged_vectors_raises_clear_error():
         EmbeddingsResult.from_api(
             payload, data_id="bad-id", workflow="w", kind="window", window_span=60.0
         )
+
+
+def _ellipsometry_payload():
+    """Mirrors the backend ``SEEmbeddingVectorsResponse``."""
+    return {
+        "data_id": "se-1",
+        "workflow": "ellipsometry",
+        "window_span": None,
+        "kind": "window",
+        "vector": "z",
+        "encoder_identity": "se_v8@abc123",
+        "dimension": 2,
+        "count": 2,
+        "offset": 0,
+        "truncated": False,
+        "points": [
+            {
+                "index": 0,
+                "vector": [1.0, 2.0],
+                "real_time_seconds": 0.0,
+                "unix_time_ms": None,
+                "cluster_size": None,
+                "sample_index": 9,
+                "window_width": 10,
+            },
+            {
+                "index": 1,
+                "vector": [3.0, 4.0],
+                "real_time_seconds": 5.0,
+                "unix_time_ms": None,
+                "cluster_size": None,
+                "sample_index": 19,
+                "window_width": 20,
+            },
+        ],
+    }
+
+
+def test_get_embeddings_ellipsometry(client, monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(
+        client, "_get", _capturing_get(captured, _ellipsometry_payload())
+    )
+
+    result = client.get_embeddings("se-1", workflow="ellipsometry")
+
+    assert captured["sub_url"] == "similarity/ellipsometry/se-1/embeddings/"
+    # No window_span: ellipsometry windows are counted in samples.
+    assert captured["params"] == {"kind": "window", "offset": 0, "limit": None}
+    assert result.workflow == "ellipsometry"
+    assert result.kind == "window"
+    assert result.window_span is None
+    assert result.encoder_identity == "se_v8@abc123"
+    assert result.vector_name == "z"
+    assert result.vectors.shape == (2, 2)
+    np.testing.assert_array_equal(result.real_times, [0.0, 5.0])
+    np.testing.assert_array_equal(result.sample_indices, [9, 19])
+    np.testing.assert_array_equal(result.window_widths, [10, 20])
+    assert result.unix_times_ms is None
+    assert result.cluster_sizes is None
+
+
+def test_get_embeddings_ellipsometry_u_last(client, monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(
+        client, "_get", _capturing_get(captured, _ellipsometry_payload())
+    )
+
+    client.get_embeddings("se-1", workflow="ellipsometry", vector="u_last", limit=5)
+
+    assert captured["params"] == {
+        "kind": "window",
+        "offset": 0,
+        "limit": 5,
+        "vector": "u_last",
+    }
+
+
+def test_get_embeddings_ellipsometry_rejects_prototype(client, monkeypatch):
+    monkeypatch.setattr(client, "_get", lambda *a, **k: pytest.fail("no request"))
+    with pytest.raises(ValueError, match="no prototypes"):
+        client.get_embeddings("se-1", workflow="ellipsometry", kind="prototype")
+
+
+def test_get_embeddings_vector_only_for_ellipsometry(client, monkeypatch):
+    monkeypatch.setattr(client, "_get", lambda *a, **k: pytest.fail("no request"))
+    with pytest.raises(ValueError, match="ellipsometry"):
+        client.get_embeddings("data-1", vector="z")
+
+
+def test_rheed_result_has_no_ellipsometry_metadata(client, monkeypatch):
+    monkeypatch.setattr(client, "_get", _capturing_get({}, _window_payload()))
+    result = client.get_embeddings("data-1")
+    assert result.encoder_identity is None
+    assert result.vector_name is None
+    assert result.sample_indices is None
+    assert result.window_widths is None

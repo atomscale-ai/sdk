@@ -143,6 +143,17 @@ trajectory. Fetch them with :meth:`~atomscale.client.Client.get_embeddings`:
    emb = client.get_embeddings(data_id, window_span=60.0, kind="window")
    print(emb.vectors.shape)  # (n_windows, dimension)
 
+For an ellipsometry recording, ``workflow="ellipsometry"`` returns the SE film
+vectors, one per window end, from the encoder version currently served. These
+windows are counted in samples, so ``window_span`` does not apply, and there are
+no prototypes:
+
+.. code-block:: python
+
+   emb = client.get_embeddings(data_id, workflow="ellipsometry")
+   print(emb.encoder_identity, emb.vectors.shape)
+   final_state = emb.vectors[-1]  # the vector at the last window end
+
 To find the RHEED data items most similar to a given one, run a
 k-nearest-neighbour query over the embedding index with
 :meth:`~atomscale.client.Client.query_rheed_embeddings`:

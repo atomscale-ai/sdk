@@ -647,13 +647,24 @@ class Client(BaseClient):
         kind: Literal["window", "prototype"] = "window",
         offset: int = 0,
         limit: int | None = None,
+        vector: Literal["z", "u_last"] | None = None,
     ) -> EmbeddingsResult:
         """Fetch embedding vectors for a data entry.
 
+        With ``workflow="ellipsometry"`` this returns the SE film vectors of an
+        ellipsometry recording: one vector per window end, in time order, from the
+        encoder version currently served (``result.encoder_identity``). Its windows
+        are counted in samples, so ``window_span`` is not sent and
+        ``result.window_span`` is ``None``; ``result.real_times``,
+        ``result.sample_indices`` and ``result.window_widths`` locate each window.
+        ``kind="prototype"`` is not available for ellipsometry.
+
         Args:
             data_id: Data ID to fetch embeddings for.
-            workflow: Similarity workflow name. Defaults to ``"rheed"``.
-            window_span: Window span in seconds. Defaults to ``60.0``.
+            workflow: Similarity workflow name (e.g. ``"rheed"``, ``"optical"``,
+                ``"ellipsometry"``). Defaults to ``"rheed"``.
+            window_span: Window span in seconds. Defaults to ``60.0``. Ignored for
+                ellipsometry.
             kind: ``"window"`` for one time-resolved vector per window (with
                 ``real_times`` / ``unix_times_ms``), or ``"prototype"`` for a small
                 set of representative vectors (with ``cluster_sizes``). Defaults to
@@ -661,6 +672,8 @@ class Client(BaseClient):
             offset: Number of leading vectors to skip. Defaults to ``0``.
             limit: Maximum number of vectors to return. ``None`` (default) returns
                 all available vectors.
+            vector: Ellipsometry only: ``"z"`` (the window embedding, the server's
+                default) or ``"u_last"`` (the window's last patch feature).
 
         Returns:
             EmbeddingsResult: The embedding vectors and associated metadata. When
@@ -669,23 +682,37 @@ class Client(BaseClient):
             loops over many IDs don't crash. ``result.count`` is the total number
             of vectors available before ``offset`` / ``limit``; the number actually
             returned is ``len(result.vectors)``.
+
+        Raises:
+            ValueError: ``kind="prototype"`` with ellipsometry, or ``vector`` with
+                any other workflow.
         """
+        params: dict[str, Any] = {"kind": kind, "offset": offset, "limit": limit}
+        if workflow == "ellipsometry":
+            if kind == "prototype":
+                raise ValueError(
+                    "Ellipsometry embeddings have no prototypes; use kind='window'."
+                )
+            if vector is not None:
+                params["vector"] = vector
+            span: float | None = None
+        else:
+            if vector is not None:
+                raise ValueError("`vector` applies only to workflow='ellipsometry'.")
+            params["window_span"] = window_span
+            span = window_span
+
         payload: dict | None = self._get_by_workflow(  # type: ignore[assignment]
             "similarity/{workflow}/" + f"{data_id}/embeddings/",
             workflow,
-            params={
-                "window_span": window_span,
-                "kind": kind,
-                "offset": offset,
-                "limit": limit,
-            },
+            params=params,
         )
         return EmbeddingsResult.from_api(
             payload,
             data_id=data_id,
             workflow=workflow,
             kind=kind,
-            window_span=window_span,
+            window_span=span,
         )
 
     def get_similarity_matches(
