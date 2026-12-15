@@ -40,6 +40,8 @@ def test_generic_search(client: Client):
             "Owner",
             "Physical Sample ID",
             "Physical Sample Name",
+            "Physical Sample Source",
+            "Sample Match",
             "Sample Name",
             "Sample Notes",
             "Sample Notes Last Updated",
@@ -75,6 +77,28 @@ def test_search_preserves_instrument_source(httpserver: HTTPServer, name_key, id
     ]
 
 
+def test_search_preserves_sample_assignment(httpserver: HTTPServer):
+    match = {"status": "matched", "rule": "created"}
+    row = {
+        "sample_match": match,
+        "physical_sample_source": "growth_run",
+        "physical_sample_name": "Wafer-A1",
+        "growth_length": 120,
+    }
+    httpserver.expect_request("/data_entries/", method="GET").respond_with_json([row])
+    client = Client(api_key="key_test", endpoint=httpserver.url_for("/"))
+
+    data = client.search()
+
+    assert data.columns.tolist() == [
+        "Physical Sample Name",
+        "Physical Sample Source",
+        "Sample Match",
+        "Growth Length",
+    ]
+    assert data.iloc[0].tolist() == ["Wafer-A1", "growth_run", match, 120]
+
+
 def test_empty_search_preserves_columns(httpserver: HTTPServer):
     httpserver.expect_request("/data_entries/", method="GET").respond_with_json([])
     client = Client(api_key="key_test", endpoint=httpserver.url_for("/"))
@@ -84,6 +108,8 @@ def test_empty_search_preserves_columns(httpserver: HTTPServer):
     assert data.empty
     assert data["Data ID"].tolist() == []
     assert "Instrument Source" in data.columns
+    assert "Physical Sample Source" in data.columns
+    assert "Sample Match" in data.columns
 
 
 def test_include_org_search(httpserver: HTTPServer):
