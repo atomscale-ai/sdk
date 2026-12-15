@@ -298,6 +298,8 @@ class Client(BaseClient):
                 if data_type == "all"
                 else "tool_state"
                 if data_type == "metrology"
+                else "photoluminescence"
+                if data_type == "pl"
                 else "rheed"
                 if data_type in _LEGACY_RHEED_TYPES
                 else data_type
