@@ -4,7 +4,7 @@ Payloads mirror the backend ``EmbeddingVectorsResponse`` / ``EmbeddingVectorPoin
 models: a ``points`` list where each point carries a singular ``vector`` plus
 per-kind metadata (``real_time_seconds`` / ``unix_time_ms`` for window,
 ``cluster_size`` for prototype), and top-level ``dimension`` / ``count`` /
-``offset`` / ``truncated``.
+``offset`` / ``truncated`` / ``capped``.
 """
 
 import numpy as np
@@ -84,7 +84,10 @@ def test_get_embeddings_window(client, monkeypatch):
     assert result.vectors.shape == (2, 3)
     assert result.dimension == 3
     assert result.count == 2
-    assert result.truncated is True
+    # Every window returned, so nothing more to page, whatever the server sent.
+    assert result.truncated is False
+    # No ``capped`` key: an older server, whose ``truncated`` meant the cap.
+    assert result.capped is True
     np.testing.assert_array_equal(result.real_times, [0.0, 60.0])
     np.testing.assert_array_equal(result.unix_times_ms, [1000, 61000])
     assert result.unix_times_ms.dtype == np.int64
@@ -202,6 +205,7 @@ def test_count_is_total_available_and_offset_preserved():
     assert result.count == 100
     assert result.offset == 10
     assert len(result.vectors) == 2  # actually returned
+    assert result.truncated is True  # 12 < 100
 
 
 def test_from_api_infers_dimension_when_absent():
@@ -241,7 +245,7 @@ def test_from_api_reads_window_span_and_kind_from_payload():
 
 
 def test_from_api_empty_reads_metadata():
-    """Empty points with a populated body still surfaces dimension/truncated."""
+    """Empty points with a populated body still surfaces dimension/capped."""
     payload = {
         "kind": "window",
         "dimension": None,
@@ -255,7 +259,8 @@ def test_from_api_empty_reads_metadata():
         )
     assert result.count == 0
     assert result.dimension == 0
-    assert result.truncated is True
+    assert result.truncated is False
+    assert result.capped is True  # legacy cap flag
 
 
 def test_from_api_ragged_vectors_raises_clear_error():
@@ -367,3 +372,100 @@ def test_rheed_result_has_no_ellipsometry_metadata(client, monkeypatch):
     assert result.vector_name is None
     assert result.sample_indices is None
     assert result.window_widths is None
+
+
+def _page_payload(offset, n_points, count, *, truncated=None, capped=False):
+    """A page from the current server: ``truncated`` = more pages, plus ``capped``."""
+    if truncated is None:
+        truncated = offset + n_points < count
+    return {
+        "kind": "window",
+        "dimension": 1,
+        "count": count,
+        "offset": offset,
+        "truncated": truncated,
+        "capped": capped,
+        "points": [
+            {
+                "index": offset + i,
+                "vector": [float(offset + i)],
+                "real_time_seconds": float(offset + i),
+                "unix_time_ms": 1000.0 * (offset + i),
+            }
+            for i in range(n_points)
+        ],
+    }
+
+
+def _from_api(payload):
+    return EmbeddingsResult.from_api(
+        payload, data_id="d", workflow="w", kind="window", window_span=60.0
+    )
+
+
+def test_truncated_true_on_partial_page():
+    result = _from_api(_page_payload(offset=0, n_points=500, count=575))
+    assert result.truncated is True
+    assert result.capped is False
+
+
+def test_truncated_false_on_last_page():
+    result = _from_api(_page_payload(offset=500, n_points=75, count=575))
+    assert result.truncated is False
+
+
+def test_truncated_derived_when_old_server_sends_cap_meaning():
+    # An older server sent truncated=False (cap not hit) on a partial page.
+    payload = _page_payload(offset=0, n_points=500, count=575, truncated=False)
+    del payload["capped"]
+    result = _from_api(payload)
+    assert result.truncated is True
+    assert result.capped is False
+
+
+def test_truncated_derived_when_key_missing():
+    payload = _page_payload(offset=0, n_points=500, count=575)
+    del payload["truncated"]
+    assert _from_api(payload).truncated is True
+
+
+def test_capped_read_from_response():
+    result = _from_api(_page_payload(offset=0, n_points=5, count=5, capped=True))
+    assert result.capped is True
+    assert result.truncated is False
+    assert "capped=True" in repr(result)
+
+
+def test_truncated_false_on_empty_result():
+    with pytest.warns(UserWarning, match="No embeddings returned"):
+        result = _from_api(_page_payload(offset=0, n_points=0, count=0))
+    assert result.truncated is False
+    assert result.capped is False
+
+
+def test_paging_on_truncated_fetches_every_window(client, monkeypatch):
+    """575 windows at 500 per page: paging while truncated gets them all."""
+    total = 575
+    requests = []
+
+    def fake_get(params=None, **_kwargs):
+        requests.append(dict(params))
+        offset, limit = params["offset"], params["limit"]
+        n_points = max(0, min(limit, total - offset))
+        return _page_payload(offset, n_points, total)
+
+    monkeypatch.setattr(client, "_get", fake_get)
+
+    chunks = []
+    offset = 0
+    while True:
+        page = client.get_embeddings("data-1", offset=offset, limit=500)
+        chunks.append(page.vectors)
+        offset += len(page.vectors)
+        if not page.truncated:
+            break
+
+    vectors = np.concatenate(chunks)
+    assert [r["offset"] for r in requests] == [0, 500]
+    assert vectors.shape == (total, 1)
+    np.testing.assert_array_equal(vectors[:, 0], np.arange(total, dtype=float))

@@ -47,7 +47,11 @@ class EmbeddingsResult(MSONable):
             actually returned is ``len(vectors)``.
         offset (int): Number of leading vectors skipped (window kind).
         truncated (bool): True when more vectors are available than were returned,
-            so the result is incomplete.
+            so the result is incomplete (``offset + len(vectors) < count``). Keep
+            fetching from ``offset + len(vectors)`` while it is True.
+        capped (bool): True when the server stopped reading at its window cap
+            (currently 5000), so the recording may have windows past
+            :attr:`count` that no page returns.
         real_times (NDArray | None): ``(n_returned,)`` relative time in seconds (window kind).
         unix_times_ms (NDArray | None): ``(n_returned,)`` absolute unix time in ms (window kind).
         cluster_sizes (NDArray | None): ``(n_returned,)`` windows summarized per vector (prototype kind).
@@ -71,6 +75,7 @@ class EmbeddingsResult(MSONable):
         count: int,
         truncated: bool,
         offset: int = 0,
+        capped: bool = False,
         real_times: NDArray | None = None,
         unix_times_ms: NDArray | None = None,
         cluster_sizes: NDArray | None = None,
@@ -88,6 +93,7 @@ class EmbeddingsResult(MSONable):
         self.count = count
         self.offset = offset
         self.truncated = truncated
+        self.capped = capped
         self.real_times = real_times
         self.unix_times_ms = unix_times_ms
         self.cluster_sizes = cluster_sizes
@@ -100,7 +106,8 @@ class EmbeddingsResult(MSONable):
         return (
             f"EmbeddingsResult(data_id={self.data_id!r}, kind={self.kind!r}, "
             f"returned={len(self.vectors)}, count={self.count}, "
-            f"dimension={self.dimension}, truncated={self.truncated})"
+            f"dimension={self.dimension}, truncated={self.truncated}, "
+            f"capped={self.capped})"
         )
 
     @staticmethod
@@ -123,6 +130,25 @@ class EmbeddingsResult(MSONable):
         return np.asarray(
             [np.nan if v is None else v for v in values], dtype=np.float64
         )
+
+    @staticmethod
+    def _paging_flags(
+        payload: dict[str, Any], offset: int, n_returned: int, count: int
+    ) -> tuple[bool, bool]:
+        """Return ``(truncated, capped)`` for a page of ``n_returned`` vectors.
+
+        ``truncated`` is derived as ``offset + n_returned < count``, the same rule
+        the server uses, rather than read from the payload: older servers sent
+        ``truncated`` meaning the window cap, which would stop paging early. A
+        payload without ``capped`` comes from such a server, so its
+        ``truncated`` is the cap flag.
+        """
+        truncated = offset + n_returned < count
+        if "capped" in payload:
+            capped = bool(payload["capped"])
+        else:
+            capped = bool(payload.get("truncated", False))
+        return truncated, capped
 
     @classmethod
     def from_api(
@@ -157,6 +183,9 @@ class EmbeddingsResult(MSONable):
                 "workflow/window span.",
                 stacklevel=3,
             )
+            count = int(payload.get("count", 0))
+            offset = int(payload.get("offset", 0))
+            truncated, capped = cls._paging_flags(payload, offset, 0, count)
             return cls(
                 data_id=data_id,
                 workflow=workflow,
@@ -164,9 +193,10 @@ class EmbeddingsResult(MSONable):
                 window_span=resolved_span,
                 vectors=np.empty((0, 0), dtype=np.float64),
                 dimension=int(payload.get("dimension") or 0),
-                count=int(payload.get("count", 0)),
-                offset=int(payload.get("offset", 0)),
-                truncated=bool(payload.get("truncated", False)),
+                count=count,
+                offset=offset,
+                truncated=truncated,
+                capped=capped,
                 encoder_identity=encoder_identity,
                 vector_name=vector_name,
             )
@@ -186,6 +216,10 @@ class EmbeddingsResult(MSONable):
         declared_dim = payload.get("dimension")
         dimension = int(declared_dim) if declared_dim else int(vectors.shape[1])
         count = int(payload.get("count", vectors.shape[0]))
+        offset = int(payload.get("offset", 0))
+        truncated, capped = cls._paging_flags(
+            payload, offset, int(vectors.shape[0]), count
+        )
 
         return cls(
             data_id=data_id,
@@ -195,8 +229,9 @@ class EmbeddingsResult(MSONable):
             vectors=vectors,
             dimension=dimension,
             count=count,
-            offset=int(payload.get("offset", 0)),
-            truncated=bool(payload.get("truncated", False)),
+            offset=offset,
+            truncated=truncated,
+            capped=capped,
             real_times=cls._point_column(points, "real_time_seconds", integer=False),
             unix_times_ms=cls._point_column(points, "unix_time_ms", integer=True),
             cluster_sizes=cls._point_column(points, "cluster_size", integer=True),
