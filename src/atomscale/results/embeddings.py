@@ -26,11 +26,19 @@ class EmbeddingsResult(MSONable):
 
     Metadata arrays not relevant to the returned ``kind`` are ``None``.
 
+    Ellipsometry (``workflow="ellipsometry"``) returns only ``kind="window"``:
+    the SE film vectors, one per window end, under the served encoder named
+    by :attr:`encoder_identity`. Its windows are counted in samples, so
+    :attr:`window_span` is ``None`` and :attr:`window_widths` /
+    :attr:`sample_indices` describe each window instead; :attr:`unix_times_ms`
+    is ``None``.
+
     Attributes:
         data_id (UUID | str): Data ID the embeddings were computed for.
         workflow (str): Similarity workflow name (e.g. ``"rheed_stationary"``).
         kind (str): ``"window"`` or ``"prototype"``.
-        window_span (float): Window span (seconds) the vectors were computed at.
+        window_span (float | None): Window span (seconds) the vectors were computed
+            at; ``None`` for ellipsometry.
         vectors (NDArray): ``(n_returned, dimension)`` array of embedding vectors,
             where ``n_returned == len(vectors)``.
         dimension (int): Length of each embedding vector (``0`` when the result is empty).
@@ -43,6 +51,13 @@ class EmbeddingsResult(MSONable):
         real_times (NDArray | None): ``(n_returned,)`` relative time in seconds (window kind).
         unix_times_ms (NDArray | None): ``(n_returned,)`` absolute unix time in ms (window kind).
         cluster_sizes (NDArray | None): ``(n_returned,)`` windows summarized per vector (prototype kind).
+        encoder_identity (str | None): Encoder weights the vectors came from, when the
+            endpoint reports them (ellipsometry).
+        vector_name (str | None): Which stored vector was returned, when the workflow
+            has more than one (ellipsometry: ``"z"`` or ``"u_last"``).
+        sample_indices (NDArray | None): ``(n_returned,)`` index of each window's last
+            sample (ellipsometry).
+        window_widths (NDArray | None): ``(n_returned,)`` samples in each window (ellipsometry).
     """
 
     def __init__(
@@ -50,7 +65,7 @@ class EmbeddingsResult(MSONable):
         data_id: UUID | str,
         workflow: str,
         kind: str,
-        window_span: float,
+        window_span: float | None,
         vectors: NDArray,
         dimension: int,
         count: int,
@@ -59,6 +74,10 @@ class EmbeddingsResult(MSONable):
         real_times: NDArray | None = None,
         unix_times_ms: NDArray | None = None,
         cluster_sizes: NDArray | None = None,
+        encoder_identity: str | None = None,
+        vector_name: str | None = None,
+        sample_indices: NDArray | None = None,
+        window_widths: NDArray | None = None,
     ):
         self.data_id = data_id
         self.workflow = workflow
@@ -72,6 +91,10 @@ class EmbeddingsResult(MSONable):
         self.real_times = real_times
         self.unix_times_ms = unix_times_ms
         self.cluster_sizes = cluster_sizes
+        self.encoder_identity = encoder_identity
+        self.vector_name = vector_name
+        self.sample_indices = sample_indices
+        self.window_widths = window_widths
 
     def __repr__(self) -> str:
         return (
@@ -109,7 +132,7 @@ class EmbeddingsResult(MSONable):
         data_id: UUID | str,
         workflow: str,
         kind: str,
-        window_span: float,
+        window_span: float | None,
     ) -> EmbeddingsResult:
         """Build an :class:`EmbeddingsResult` from a raw endpoint payload.
 
@@ -123,6 +146,8 @@ class EmbeddingsResult(MSONable):
         # The endpoint echoes kind/window_span; prefer them, fall back to request.
         resolved_kind = payload.get("kind", kind)
         resolved_span = payload.get("window_span", window_span)
+        encoder_identity = payload.get("encoder_identity")
+        vector_name = payload.get("vector")
 
         if not points:
             warnings.warn(
@@ -142,6 +167,8 @@ class EmbeddingsResult(MSONable):
                 count=int(payload.get("count", 0)),
                 offset=int(payload.get("offset", 0)),
                 truncated=bool(payload.get("truncated", False)),
+                encoder_identity=encoder_identity,
+                vector_name=vector_name,
             )
 
         try:
@@ -173,4 +200,8 @@ class EmbeddingsResult(MSONable):
             real_times=cls._point_column(points, "real_time_seconds", integer=False),
             unix_times_ms=cls._point_column(points, "unix_time_ms", integer=True),
             cluster_sizes=cls._point_column(points, "cluster_size", integer=True),
+            encoder_identity=encoder_identity,
+            vector_name=vector_name,
+            sample_indices=cls._point_column(points, "sample_index", integer=True),
+            window_widths=cls._point_column(points, "window_width", integer=True),
         )
