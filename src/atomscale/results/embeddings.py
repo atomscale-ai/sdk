@@ -75,7 +75,6 @@ class EmbeddingsResult(MSONable):
         count: int,
         truncated: bool,
         offset: int = 0,
-        capped: bool = False,
         real_times: NDArray | None = None,
         unix_times_ms: NDArray | None = None,
         cluster_sizes: NDArray | None = None,
@@ -83,6 +82,8 @@ class EmbeddingsResult(MSONable):
         vector_name: str | None = None,
         sample_indices: NDArray | None = None,
         window_widths: NDArray | None = None,
+        *,
+        capped: bool = False,
     ):
         self.data_id = data_id
         self.workflow = workflow

@@ -469,3 +469,18 @@ def test_paging_on_truncated_fetches_every_window(client, monkeypatch):
     assert [r["offset"] for r in requests] == [0, 500]
     assert vectors.shape == (total, 1)
     np.testing.assert_array_equal(vectors[:, 0], np.arange(total, dtype=float))
+
+
+def test_capped_is_keyword_only_and_round_trips():
+    """capped is appended keyword-only, so existing positional calls keep their meaning."""
+    times = np.array([0.0])
+    result = EmbeddingsResult(
+        "d", "w", "window", 60.0, np.ones((1, 1)), 1, 1, False, 0, times
+    )
+    np.testing.assert_array_equal(result.real_times, times)
+    assert result.capped is False
+
+    capped = EmbeddingsResult(
+        "d", "w", "window", 60.0, np.ones((1, 1)), 1, 1, False, capped=True
+    )
+    assert EmbeddingsResult.from_dict(capped.as_dict()).capped is True
