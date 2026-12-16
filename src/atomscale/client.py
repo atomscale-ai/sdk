@@ -677,7 +677,9 @@ class Client(BaseClient):
                 ``"window"``.
             offset: Number of leading vectors to skip. Defaults to ``0``.
             limit: Maximum number of vectors to return. ``None`` (default) returns
-                all available vectors.
+                every window in one call, up to the server's window cap (see
+                ``result.capped``), so paging is only needed to bound the
+                response size.
             vector: Ellipsometry only: ``"z"`` (the window embedding, the server's
                 default) or ``"u_last"`` (the window's last patch feature).
 
@@ -687,7 +689,11 @@ class Client(BaseClient):
             :class:`UserWarning` is emitted and an empty result is returned, so
             loops over many IDs don't crash. ``result.count`` is the total number
             of vectors available before ``offset`` / ``limit``; the number actually
-            returned is ``len(result.vectors)``.
+            returned is ``len(result.vectors)``. To page, keep fetching with
+            ``offset`` advanced by ``len(result.vectors)`` while
+            ``result.truncated`` is True. ``result.capped`` means the server hit
+            its window cap, so the recording may have windows past
+            ``result.count`` that no page returns.
 
         Raises:
             ValueError: ``kind="prototype"`` with ellipsometry, or ``vector`` with
