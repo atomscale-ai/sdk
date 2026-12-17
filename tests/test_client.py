@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 from datetime import datetime
 from unittest import mock
@@ -456,6 +458,69 @@ def test_upload_sends_data_type_alongside_physical_sample(tmp_path, monkeypatch)
         "physical_sample_name": "Sample A",
         "data_stream": "xps",
     }
+
+
+def test_multipart_upload_sends_each_part_sha256(tmp_path, monkeypatch):
+    """AtomCloud starts every multipart upload with SHA-256 checksums, and S3 refuses a part
+    without one: the grant, each part PUT and the completion all carry each part's SHA-256."""
+    monkeypatch.setattr("atomscale.client._UPLOAD_PART_SIZE", 4)
+    content = b"0123456789"
+    test_file = tmp_path / "recording.avi"
+    test_file.write_bytes(content)
+    expected = [
+        base64.b64encode(hashlib.sha256(part).digest()).decode()
+        for part in (b"0123", b"4567", b"89")
+    ]
+    client = Client(api_key="key_test", endpoint="http://example.com/")
+    calls: list[dict] = []
+
+    def fake_post_or_put(sub_url, params=None, body=None, **kwargs):
+        calls.append({"sub_url": sub_url, "params": params, "body": body, **kwargs})
+        if sub_url == "data_entries/raw_data/staged/upload_urls/":
+            return [
+                {
+                    "part": part,
+                    "url": f"http://s3.example.com/part{part}",
+                    "data_id": "data-1",
+                    "new_filename": "data-1.avi",
+                    "upload_id": "upload-abc",
+                }
+                for part in (1, 2, 3)
+            ]
+        if sub_url == "data_entries/raw_data/staged/upload_urls/complete/":
+            return {}
+        return {"ETag": f'"etag-{kwargs["base_override"][-1]}"'}
+
+    monkeypatch.setattr(client, "_post_or_put", fake_post_or_put)
+    monkeypatch.setattr(
+        client,
+        "_multi_thread",
+        lambda func, kwargs_list, *a, **k: [func(**kw) for kw in kwargs_list],
+    )
+
+    assert client.upload(files=[str(test_file)]) == ["data-1"]
+
+    grant, *puts, complete = calls
+    assert grant["params"]["num_parts"] == 3
+    assert grant["body"] == {"checksums": expected}
+    assert [put["headers"]["x-amz-checksum-sha256"] for put in puts] == expected
+    assert [put["headers"]["Content-Length"] for put in puts] == ["4", "4", "2"]
+    assert [put["body"].read() for put in puts] == [b"0123", b"4567", b"89"]
+    assert complete["body"]["etag_data"] == [
+        {"ETag": f'"etag-{part}"', "PartNumber": part, "ChecksumSHA256": checksum}
+        for part, checksum in enumerate(expected, start=1)
+    ]
+
+
+def test_single_part_upload_sends_no_checksums(tmp_path, monkeypatch):
+    test_file = tmp_path / "frame.png"
+    test_file.write_bytes(b"png bytes")
+    client = Client(api_key="key_test", endpoint="http://example.com/")
+    presigns = _capture_presign_requests(client, monkeypatch)
+
+    client.upload(files=[str(test_file)], data_type="optical")
+
+    assert presigns[0]["body"] == {"data_stream": "optical"}
 
 
 @pytest.mark.parametrize("data_type", ["Optical", "rheed_image", "rheed_rotating", ""])

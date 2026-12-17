@@ -20,7 +20,7 @@ from numpy.typing import NDArray
 from pandas import DataFrame
 from requests.exceptions import RequestException
 
-from atomscale.core import BaseClient, ClientError, _FileSlice
+from atomscale.core import BaseClient, ClientError, _FileSlice, _part_sha256
 from atomscale.core.utils import _make_progress, normalize_path
 from atomscale.results import (
     ChangepointResult,
@@ -144,6 +144,10 @@ def _upload_data_stream(data_type: str) -> str:
             f"{', '.join(sorted(_UPLOAD_DATA_TYPES))}.{hint}"
         )
     return _UPLOAD_DATA_TYPE_ALIASES.get(data_type, data_type)
+
+
+# Files above one part upload in parts of this size, each with its SHA-256.
+_UPLOAD_PART_SIZE = 40 * 1024 * 1024  # 40 MiB
 
 
 class Client(BaseClient):
@@ -1966,7 +1970,7 @@ class Client(BaseClient):
         Raises:
             ClientError: If ``data_type`` is not one of the types above.
         """
-        chunk_size = 40 * 1024 * 1024  # 40 MiB
+        chunk_size = _UPLOAD_PART_SIZE
 
         data_stream = None if data_type is None else _upload_data_stream(data_type)
 
@@ -2035,16 +2039,37 @@ class Client(BaseClient):
                 Literal["num_urls", "file_name", "file_size", "file_path"], int | str
             ],
         ) -> str:
+            num_parts = int(file_info["num_urls"])
+            file_size = int(file_info["file_size"])
+            # A multipart upload carries each part's SHA-256: AtomCloud signs them into the
+            # part URLs, and S3 refuses a part whose bytes do not match.
+            checksums = (
+                [
+                    _part_sha256(
+                        file_info["file_path"],  # type: ignore  # noqa: PGH003
+                        part * chunk_size,
+                        min(chunk_size, file_size - part * chunk_size),
+                    )
+                    for part in range(num_parts)
+                ]
+                if num_parts > 1
+                else None
+            )
+            body = (
+                {**(metadata_body or {}), "checksums": checksums}
+                if checksums
+                else metadata_body
+            )
             url_data: list[dict[str, str | int]] = _retry_client_call(
                 self._post_or_put,
                 method="POST",
                 sub_url="data_entries/raw_data/staged/upload_urls/",
                 params={
                     "original_filename": file_info["file_name"],
-                    "num_parts": file_info["num_urls"],
+                    "num_parts": num_parts,
                     "staging_type": "core",
                 },
-                body=metadata_body,
+                body=body,
             )  # type: ignore  # noqa: PGH003
 
             # Iterate through data structure above and upload file using multi-part S3 urls. Multithread appropriately.
@@ -2053,7 +2078,7 @@ class Client(BaseClient):
             for part in url_data:
                 part_no = int(part["part"]) - 1
                 offset = part_no * chunk_size
-                length = min(chunk_size, int(file_info["file_size"]) - offset)  # type: ignore  # noqa: PGH003
+                length = min(chunk_size, file_size - offset)
                 kwargs_list.append(
                     {
                         "method": "PUT",
@@ -2063,6 +2088,7 @@ class Client(BaseClient):
                         "file_path": file_info["file_path"],
                         "offset": offset,
                         "length": length,
+                        "checksum": checksums[part_no] if checksums else None,
                     }
                 )
 
@@ -2074,8 +2100,12 @@ class Client(BaseClient):
                 file_path: Path,
                 offset: int,
                 length: int,
+                checksum: str | None,
             ) -> Any:
                 slice_obj = _FileSlice(file_path, offset, length)
+                headers = {"Content-Length": str(length)}
+                if checksum:
+                    headers["x-amz-checksum-sha256"] = checksum
                 return self._post_or_put(
                     method=method,
                     sub_url=sub_url,
@@ -2084,9 +2114,7 @@ class Client(BaseClient):
                     deserialize=False,
                     return_headers=True,
                     base_override=base_override,
-                    headers={
-                        "Content-Length": str(length),
-                    },
+                    headers=headers,
                 )
 
             etag_data = self._multi_thread(
@@ -2109,6 +2137,7 @@ class Client(BaseClient):
             if upload_id:
                 etag_body = [
                     {"ETag": entry["ETag"], "PartNumber": i + 1}
+                    | ({"ChecksumSHA256": checksums[i]} if checksums else {})
                     for i, entry in enumerate(etag_data)
                 ]
                 _retry_client_call(
