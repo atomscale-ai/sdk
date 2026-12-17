@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import io
 from pathlib import Path
 
@@ -52,3 +54,12 @@ class _FileSlice(io.RawIOBase):
     # Let requests see the size so it sets Content-Length
     def __len__(self) -> int:
         return self._length
+
+
+def _part_sha256(path: str | Path, offset: int, length: int) -> str:
+    """Base64 SHA-256 of one multipart part, as S3's ``x-amz-checksum-sha256`` takes it."""
+    digest = hashlib.sha256()
+    with _FileSlice(path, offset, length) as part:
+        while block := part.read(8 * 1024 * 1024):
+            digest.update(block)
+    return base64.b64encode(digest.digest()).decode("ascii")
